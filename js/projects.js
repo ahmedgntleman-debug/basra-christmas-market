@@ -3,6 +3,7 @@ import { sb, h, toast, errText, modal, fmtDate, todayISO, addDays, esc } from '.
 import { S, can, loadEditions, switchEdition, isActive, adminLink, publicLink } from './state.js';
 import { THEMES, THEME_ORDER, UNITS, logoNode, applyTheme, printLogo } from './themes.js';
 import { qrSVG, svgToPng } from './qr.js';
+import { isPdf, readPdfPlan } from './pdfmap.js';
 import { field } from './booking.js';
 
 export const GENERIC_CONTRACT = `اتفاقية حجز
@@ -36,6 +37,73 @@ async function uploadTo(path, file) {
 }
 const imgSize = file => new Promise(res => { const i = new Image(); i.onload = () => res([i.naturalWidth, i.naturalHeight]); i.onerror = () => res([2000, 1400]); i.src = URL.createObjectURL(file); });
 
+// ---- maps: images as they are; a PDF becomes a picture of page 1, and its tables can be added with their chairs ----
+export async function prepareMap(file) {
+  if (!isPdf(file)) { const [w, hh] = await imgSize(file); return { file, w, h: hh, kinds: [] }; }
+  const t = toast('جارٍ قراءة ملف PDF وتحويله إلى خريطة…', { timeout: 20000 });
+  try {
+    const r = await readPdfPlan(file);
+    return { file: new File([r.blob], r.name, { type: 'image/png' }), w: r.w, h: r.h, kinds: r.tables || [], preview: URL.createObjectURL(r.blob), pages: r.pages };
+  } finally { try { t?.remove?.(); document.querySelectorAll('.toast').forEach(x => { if (/PDF/.test(x.textContent)) x.remove(); }); } catch {} }
+}
+// ask which detected tables to add; resolves to [{cx,cy,w,h,round,chairs}] in image pixels, or [] for "map only"
+export function reviewTables(plan) {
+  return new Promise(resolve => {
+    const kinds = plan.kinds.filter(k => k.items.length);
+    const rows = kinds.map(k => ({ k, on: h('input', { type: 'checkbox', checked: true }), chairs: h('input', { class: 'in', type: 'number', min: 1, max: 30, value: k.chairs, style: { width: '80px' } }) }));
+    const prefix = h('input', { class: 'in', value: 'T', dir: 'ltr', style: { width: '80px' } });
+    const cv = h('canvas', { class: 'pdf-prev' });
+    const draw = () => {
+      const img = new Image(); img.onload = () => {
+        const sc = Math.min(1, 900 / Math.max(img.width, img.height)); cv.width = img.width * sc; cv.height = img.height * sc;
+        const x = cv.getContext('2d'); x.drawImage(img, 0, 0, cv.width, cv.height); x.lineWidth = 2;
+        rows.forEach(r => { if (!r.on.checked) return; x.strokeStyle = '#d6243a'; x.fillStyle = 'rgba(214,36,58,.18)';
+          r.k.items.forEach(t => { x.beginPath(); x.arc(t.cx * sc, t.cy * sc, Math.max(4, Math.max(t.w, t.h) * sc * 0.6), 0, 7); x.fill(); x.stroke(); }); });
+      }; img.src = plan.preview;
+    };
+    rows.forEach(r => r.on.onchange = draw);
+    const total = () => rows.filter(r => r.on.checked).reduce((a, r) => a + r.k.items.length, 0);
+    const add = h('button', { class: 'btn primary' }, '');
+    const upd = () => { add.textContent = `إضافة ${total()} طاولة إلى الخريطة`; add.disabled = !total(); };
+    rows.forEach(r => r.on.addEventListener('change', upd)); upd();
+    let done = false;
+    const finish = v => { if (done) return; done = true; md.close(); resolve(v); };
+    const md = modal({ title: kinds.length ? `وجدنا ${kinds.reduce((a, k) => a + k.items.length, 0)} طاولة في المخطط` : 'لم نجد طاولات في المخطط', wide: true, body: [
+      kinds.length ? h('p', { class: 'hint', style: { margin: 0 } }, 'تعرّف البرنامج على الطاولات من رسمها (طاولة حولها كراسي). اختر ما تريد إضافته وعدد الكراسي لكل نوع، ويمكنك تعديل أي طاولة لاحقاً من الخريطة.')
+        : h('p', { class: 'hint', style: { margin: 0 } }, 'تم تحويل ملف PDF إلى خريطة. لم يتعرف البرنامج على طاولات بكراسي في الرسم، فتستطيع إضافتها بنفسك من «تحرير الخريطة» (ومنها إضافة صف كامل دفعة واحدة).'),
+      plan.pages > 1 ? h('p', { class: 'hint', style: { margin: 0 } }, `الملف فيه ${plan.pages} صفحات، استُخدمت الصفحة الأولى.`) : '',
+      ...rows.map(r => h('label', { class: 'check tbl-kind' }, r.on, h('b', {}, `${r.k.items.length} طاولة ${r.k.round ? 'دائرية' : 'مربعة'}`), ' — عدد الكراسي لكل طاولة:', r.chairs)),
+      kinds.length ? h('div', { class: 'grid2' }, h('label', { class: 'f' }, h('span', {}, 'بادئة الأرقام'), prefix, h('span', { class: 'hint' }, 'مثلاً T فتكون الطاولات T1، T2، T3…'))) : '',
+      cv],
+      footer: [kinds.length ? add : '', h('button', { class: 'btn', onclick: () => finish([]) }, kinds.length ? 'الخريطة فقط بدون طاولات' : 'متابعة')],
+      onClose: () => finish([]) });
+    add.onclick = () => {
+      const out = [];
+      rows.filter(r => r.on.checked).forEach(r => r.k.items.forEach(t => out.push({ cx: t.cx, cy: t.cy, w: Math.max(t.w, 1), h: Math.max(t.h, 1), round: r.k.round, chairs: Math.max(1, Math.round(+r.chairs.value || r.k.chairs)) })));
+      out.prefix = (prefix.value || 'T').trim().toUpperCase();
+      finish(out);
+    };
+    draw();
+  });
+}
+// tables → kiosks rows, numbered row by row (top to bottom, then right to left for Arabic plans… left to right reads naturally on maps)
+export async function addTablesToMap(editionId, tables, W, H) {
+  if (!tables?.length) return 0;
+  const prefix = tables.prefix || 'T';
+  const { data: ex } = await sb.from('kiosks').select('code').eq('edition_id', editionId);
+  const used = new Set((ex || []).map(k => k.code));
+  let n = 0; for (const c of used) { const m = new RegExp('^' + prefix.replace(/[^A-Z0-9]/g, '') + '(\\d+)$').exec(c); if (m) n = Math.max(n, +m[1]); }
+  const rowH = Math.max(...tables.map(t => t.h)) * 0.8;
+  const sorted = [...tables].sort((a, b) => Math.abs(a.cy - b.cy) < rowH ? a.cx - b.cx : a.cy - b.cy);
+  const rows = sorted.map(t => {
+    let code; do { code = prefix + (++n); } while (used.has(code)); used.add(code);
+    return { edition_id: editionId, code, grp: prefix, shape: t.round ? 'ellipse' : 'rect', capacity: t.chairs,
+      geom: { cx: t.cx / W, cy: t.cy / H, w: t.w * 1.15 / W, h: t.h * 1.15 / H, rot: 0 } };
+  });
+  for (let i = 0; i < rows.length; i += 200) { const { error } = await sb.from('kiosks').insert(rows.slice(i, i + 200)); if (error) throw error; }
+  return rows.length;
+}
+
 // theme cards used by the wizard and the settings page
 export function themePicker(value, onPick) {
   const grid = h('div', { class: 'theme-grid', role: 'radiogroup' });
@@ -66,7 +134,7 @@ export function openNewProject() {
     time: h('input', { class: 'in', type: 'time', value: '21:00' }),
     unit: h('select', { class: 'in' }, Object.entries(UNITS).map(([k, u]) => h('option', { value: k }, `${u.icon} ${u.many}`))),
     logo: h('input', { type: 'file', accept: 'image/*' }),
-    map: h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/svg+xml' }),
+    map: h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,.pdf' }),
     copyLayout: h('input', { type: 'checkbox' }),
     copyContacts: h('input', { type: 'checkbox', checked: true }),
   };
@@ -83,6 +151,14 @@ export function openNewProject() {
   const pick = id => { type = id; I.unit.value = THEMES[id].unit; if (!I.name.dataset.touched) I.name.value = THEMES[id].label; I.one.checked = THEMES[id].group !== 'festival' && THEMES[id].group !== 'season'; I.one.onchange(); paintPreview(); };
   I.name.oninput = () => { I.name.dataset.touched = '1'; paintPreview(); };
   I.logo.onchange = paintPreview;
+  let plan = null, planTables = [];
+  I.map.onchange = async () => {
+    const f = I.map.files[0]; plan = null; planTables = []; if (!f) return;
+    try {
+      plan = await prepareMap(f);
+      if (isPdf(f)) { planTables = await reviewTables(plan); if (planTables.length) { I.unit.value = 'table'; toast(`سيتم إنشاء ${planTables.length} طاولة مع المشروع`); } }
+    } catch (e) { plan = null; I.map.value = ''; toast(errText(e), { error: true }); }
+  };
   const go = h('button', { class: 'btn primary' }, '✨ إنشاء المشروع');
   const md = modal({ title: 'مشروع جديد', wide: true, body: [
     h('p', { class: 'hint', style: { margin: 0 } }, 'اختر نوع المناسبة: يتغير التصميم والزينة والأصوات والكلمات (أكشاك، طاولات…) تلقائياً، ويمكنك تعديل كل شيء لاحقاً من الإعدادات.'),
@@ -91,7 +167,7 @@ export function openNewProject() {
     h('label', { class: 'check' }, I.one, 'المناسبة في يوم واحد'),
     h('div', { class: 'grid3' }, field('التاريخ', I.start), endWrap, field('الوقت (اختياري)', I.time)),
     h('div', { class: 'grid2' }, field('ما الذي يُحجز؟', I.unit), field('شعار المشروع (اختياري)', I.logo)),
-    field('خريطة المكان (اختياري — يمكن رفعها لاحقاً)', I.map, h('span', { class: 'hint' }, 'صورة مخطط القاعة أو الملعب أو الساحة. بدونها تظهر أرضية بشبكة تضع عليها الطاولات والأكشاك بنفسك.')),
+    field('خريطة المكان (اختياري — يمكن رفعها لاحقاً)', I.map, h('span', { class: 'hint' }, 'صورة أو ملف PDF لمخطط القاعة أو الملعب أو الساحة. مع PDF يتعرف البرنامج على الطاولات وعدد كراسيها. بدون خريطة تظهر أرضية بشبكة.')),
     h('label', { class: 'check' }, I.copyLayout, `انسخ الخريطة وأماكن ${UNITS[E?.unit_kind || 'kiosk'].many} من «${E?.name || ''}»`),
     h('label', { class: 'check' }, I.copyContacts, 'استخدم نفس أرقام الاستفسار'),
     preview],
@@ -123,8 +199,13 @@ export function openNewProject() {
       }
       const patch = {};
       if (I.logo.files[0]) patch.logo_url = await uploadTo(`${id}/logo-${Date.now()}.${(I.logo.files[0].name.split('.').pop() || 'png').toLowerCase()}`, I.logo.files[0]);
-      if (I.map.files[0]) { const [w, hh] = await imgSize(I.map.files[0]); patch.map_url = await uploadTo(`${id}/map-${Date.now()}.${(I.map.files[0].name.split('.').pop() || 'jpg').toLowerCase()}`, I.map.files[0]); patch.map_w = w; patch.map_h = hh; }
+      if (I.map.files[0]) {
+        const pm = plan || await prepareMap(I.map.files[0]);
+        patch.map_url = await uploadTo(`${id}/map-${Date.now()}.${(pm.file.name.split('.').pop() || 'jpg').toLowerCase()}`, pm.file); patch.map_w = pm.w; patch.map_h = pm.h;
+        if (planTables.length) { if (I.copyLayout.checked) await sb.from('kiosks').delete().eq('edition_id', id); }
+      }
       if (Object.keys(patch).length) { const { error } = await sb.from('editions').update(patch).eq('id', id); if (error) throw error; }
+      if (planTables.length) await addTablesToMap(id, planTables, patch.map_w, patch.map_h);
       md.close();
       await loadEditions();
       try { sessionStorage.setItem('bcm.welcome', name); } catch {}
@@ -145,7 +226,7 @@ export function projectFields(E, dis) {
     tagline: h('input', { class: 'in', value: E.tagline || '', disabled: dis, placeholder: 'عبارة قصيرة تظهر للزبائن (اختياري)' }),
     unit: h('select', { class: 'in', disabled: dis }, Object.entries(UNITS).map(([k, u]) => h('option', { value: k, selected: (E.unit_kind || 'kiosk') === k }, `${u.icon} ${u.many}`))),
     logo: h('input', { type: 'file', accept: 'image/*', disabled: dis }),
-    map: h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/svg+xml', disabled: dis }),
+    map: h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,.pdf', disabled: dis }),
   };
   let logoUrl = E.logo_url || null, mapPatch = null;
   const logoBox = h('div', { class: 'logo-edit' });
@@ -158,8 +239,18 @@ export function projectFields(E, dis) {
   };
   I.map.onchange = async () => {
     const f = I.map.files[0]; if (!f) return;
-    try { const [w, hh] = await imgSize(f); mapPatch = { map_url: await uploadTo(`${E.id}/map-${Date.now()}.${(f.name.split('.').pop() || 'jpg').toLowerCase()}`, f), map_w: w, map_h: hh }; toast('تم رفع الخريطة — اضغط حفظ'); }
-    catch (e) { toast(errText(e), { error: true }); }
+    try {
+      const pm = await prepareMap(f);
+      const tables = isPdf(f) ? await reviewTables(pm) : [];
+      mapPatch = { map_url: await uploadTo(`${E.id}/map-${Date.now()}.${(pm.file.name.split('.').pop() || 'jpg').toLowerCase()}`, pm.file), map_w: pm.w, map_h: pm.h };
+      if (tables.length) {
+        // tables are placed on the new map, so save the map now too
+        const { error } = await sb.from('editions').update({ ...mapPatch, unit_kind: 'table' }).eq('id', E.id); if (error) throw error;
+        I.unit.value = 'table'; mapPatch = null;
+        const n = await addTablesToMap(E.id, tables, pm.w, pm.h);
+        toast(`تم حفظ الخريطة وإضافة ${n} طاولة`, { actions: [{ label: 'افتح الخريطة', main: true, run: () => { location.hash = '#/map'; setTimeout(() => location.reload(), 50); } }] });
+      } else toast('تم رفع الخريطة — اضغط حفظ');
+    } catch (e) { toast(errText(e), { error: true }); }
   };
   const picker = themePicker(type, id => { type = id; applyTheme(id); paintLogo(); });
   if (dis) picker.querySelectorAll('button').forEach(b => b.disabled = true);
@@ -168,7 +259,7 @@ export function projectFields(E, dis) {
     h('strong', { style: { fontSize: '14px' } }, 'نوع المناسبة والتصميم'), picker,
     h('div', { class: 'grid3' }, field('ما الذي يُحجز؟', I.unit), field('المكان', I.venue), field('الوقت (اختياري)', I.time)),
     field('عبارة للزبائن', I.tagline),
-    h('div', { class: 'grid2' }, h('div', {}, field('شعار المشروع', I.logo), logoBox), field('استبدال خريطة المكان', I.map, h('span', { class: 'hint' }, 'تبقى أماكن الأكشاك والطاولات بنفس نسبتها على الصورة الجديدة.'))));
+    h('div', { class: 'grid2' }, h('div', {}, field('شعار المشروع', I.logo), logoBox), field('استبدال خريطة المكان', I.map, h('span', { class: 'hint' }, 'صورة أو PDF. تبقى أماكن الأكشاك والطاولات بنفس نسبتها، ومع PDF يمكن إضافة طاولاته تلقائياً.'))));
   return {
     node,
     patch: () => ({ event_type: type, unit_kind: I.unit.value, venue: I.venue.value.trim() || null, event_time: I.time.value || null, tagline: I.tagline.value.trim() || null, logo_url: logoUrl, ...(mapPatch || {}) }),

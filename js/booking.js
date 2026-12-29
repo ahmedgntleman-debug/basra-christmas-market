@@ -177,12 +177,16 @@ export function openBooking({ kioskIds = [], customerId, from, to, edit = null, 
   });
   if (R0) deal === 'sponsorship' && (priceLabel.textContent = 'قيمة الرعاية المتفق عليها');
   const capOut = h('span', { class: 'hint' });
+  const isTable = E.unit_kind === 'table';
+  const chairsPick = h('div', { class: 'chairs-pick', role: 'group', 'aria-label': 'عدد الكراسي' });
   const capTotal = () => kp.ids.reduce((a, id) => a + (kioskById(id)?.capacity || 0), 0);
   const recap = () => {
     const c = capTotal(), g = +guests.value || 0;
-    capOut.textContent = c ? (g > c ? `⚠ العدد أكبر من السعة (${c})` : `السعة: ${c} أشخاص`) : '';
+    capOut.textContent = c ? (g > c ? `⚠ أكثر من كراسي ${isTable ? 'الطاولة' : 'المكان'} (${c}) — سيُضاف ${g - c} كرسي` : `${isTable ? 'كراسي الطاولة' : 'السعة'}: ${c}`) : '';
     capOut.style.color = c && g > c ? 'var(--bad)' : '';
-    if (c && !guests.dataset.touched) guests.placeholder = String(c);
+    if (c && !guests.dataset.touched) { if (isTable) guests.value = String(c); else guests.placeholder = String(c); }
+    chairsPick.replaceChildren(...(isTable && c ? Array.from({ length: Math.min(c + 4, 24) }, (_, i) => i + 1).map(n => h('button', { type: 'button', class: 'chair' + (n === (+guests.value || 0) ? ' on' : '') + (n > c ? ' extra' : ''), title: n + ' كرسي',
+      onclick: () => { guests.value = n; guests.dataset.touched = '1'; recap(); } }, n)) : []));
   };
   guests.oninput = () => { guests.dataset.touched = '1'; recap(); };
   const showGuests = E.unit_kind && E.unit_kind !== 'kiosk' || S.kiosks.some(k => k.capacity);
@@ -213,7 +217,7 @@ export function openBooking({ kioskIds = [], customerId, from, to, edit = null, 
     field('العميل أو الجهة', cp.el),
     h('div', { class: 'grid2' }, field('من تاريخ', start), field('إلى تاريخ', end)),
     h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center', marginTop: '-6px' } }, daysOut, fullBtn),
-    showGuests ? field('عدد الأشخاص', guests, capOut) : null,
+    showGuests ? field(isTable ? 'عدد الكراسي' : 'عدد الأشخاص', guests, chairsPick, capOut) : null,
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, seg, dealSeg), holdRow),
     h('label', { class: 'f' }, priceLabel, price.inp, h('span', {}, price.out, h('span', { class: 'hint' }, ' — اتركه فارغاً إذا لم يُتفق على السعر بعد')), zoneOut),
     h('details', {}, h('summary', { class: 'hint', style: { cursor: 'pointer' } }, 'خصم أو رسوم إضافية'),
@@ -343,7 +347,7 @@ export async function openReservation(id) {
     h('div', { class: 'grid3' },
       stat('الأكشاك', r.kiosk_codes.join('، ') || '—', true),
       stat('الفترة', `${fmtDate(r.start_date)} – ${fmtDate(r.end_date)}`),
-      stat('عدد الأيام', r.days + ' يوماً'), r.guests ? stat('عدد الأشخاص', '👥 ' + r.guests) : null),
+      stat('عدد الأيام', r.days + ' يوماً'), r.guests ? stat(S.edition?.unit_kind === 'table' ? 'عدد الكراسي' : 'عدد الأشخاص', '🪑 ' + r.guests) : null),
     h('div', { class: 'grid3', style: { padding: '14px', background: '#f7faf8', borderRadius: '10px' } },
       stat('المبلغ الكلي', h('span', { class: r.total == null ? '' : 'num' }, money(r.total)), true),
       stat('المدفوع', h('span', { class: 'num' }, money(r.paid)), true),
@@ -533,7 +537,7 @@ function openEditReservationOld(id, { confirm = false } = {}) {
     body: [field('العميل', cp.el), h('div', { class: 'grid3' }, field('من', start), field('إلى', end), field('الحالة', status)), field('نوع الاتفاق', dealSel),
       field('مبلغ الإيجار المتفق عليه', price.inp, h('span', {}, price.out, h('span', { class: 'hint' }, ' — فارغ يعني السعر غير محدد'))),
       h('div', { class: 'grid3' }, field('خصم', discount.inp, discount.out), field('رسوم إضافية', extra.inp, extra.out), field('موعد التسديد', deadline)),
-      field('عدد الأشخاص', guests), field('ملاحظات', notes)],
+      field(S.edition?.unit_kind === 'table' ? 'عدد الكراسي' : 'عدد الأشخاص', guests), field('ملاحظات', notes)],
     footer: [save, h('button', { class: 'btn', onclick: () => m.close() }, 'إلغاء')],
   });
   save.onclick = async () => {

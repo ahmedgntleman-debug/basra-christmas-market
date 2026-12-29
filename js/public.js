@@ -84,15 +84,25 @@ function filter() {
   if (ids.length && ids.length <= 4) mv.fit(ids);
 }
 
+let chairs = 0, chairsFor = null;
 function sheet() {
   const host = $('#sheet-host');
   const k = selected && data?.kiosks.find(x => x.code === selected);
   if (!k) { host.replaceChildren(); return; }
+  if (chairsFor !== k.code) { chairsFor = k.code; chairs = 0; }
   const c = { ...DEFAULT_COLORS, ...(edition.colors || {}) };
   const open = k.status === 'available' || k.status === 'partial';
   const U = UNITS[edition.unit_kind] || UNITS.kiosk, one = data.from === data.to;
-  const msg = isEn() ? `Hello, I would like to ask about booking ${U.en} ${k.code} at ${edition.name} ${one ? 'on ' + fmtDate(data.from) : `from ${fmtDate(data.from)} to ${fmtDate(data.to)}`}.`
-    : `مرحباً، أود الاستفسار عن حجز ${U.one} رقم ${k.code} في ${edition.name} ${one ? 'بتاريخ ' + fmtDate(data.from) : `للفترة من ${fmtDate(data.from)} إلى ${fmtDate(data.to)}`}.`;
+  const isTable = edition.unit_kind === 'table' && k.capacity;
+  chairs = isTable ? Math.min(chairs || k.capacity, k.capacity + 6) : 0;
+  const msg = (isEn() ? `Hello, I would like to ask about booking ${U.en} ${k.code} at ${edition.name} ${one ? 'on ' + fmtDate(data.from) : `from ${fmtDate(data.from)} to ${fmtDate(data.to)}`}.`
+    : `مرحباً، أود الاستفسار عن حجز ${U.one} رقم ${k.code} في ${edition.name} ${one ? 'بتاريخ ' + fmtDate(data.from) : `للفترة من ${fmtDate(data.from)} إلى ${fmtDate(data.to)}`}.`)
+    + (isTable ? (isEn() ? ` Chairs: ${chairs}.` : ` عدد الكراسي: ${chairs}.`) : '');
+  const chairsRow = isTable && (k.status === 'available' || k.status === 'partial') ? h('div', { class: 'chairs-row' },
+    h('span', {}, '🪑 كم كرسي تحتاج؟'),
+    h('div', { class: 'chairs-pick' }, Array.from({ length: Math.min(k.capacity + 4, 20) }, (_, i) => i + 1).map(n => h('button', { type: 'button', class: 'chair' + (n === chairs ? ' on' : '') + (n > k.capacity ? ' extra' : ''),
+      onclick: () => { chairs = n; sheet(); } }, n))),
+    chairs > k.capacity ? h('small', { class: 'hint' }, `الطاولة فيها ${k.capacity} كراسي، وسنطلب إضافة ${chairs - k.capacity}`) : '') : null;
   host.replaceChildren(h('div', { class: 'sheet', role: 'dialog', 'aria-label': 'الكشك ' + k.code },
     h('div', { class: 'row' },
       h('span', { class: 'code' }, k.code),
@@ -100,7 +110,8 @@ function sheet() {
       h('button', { class: 'x', 'aria-label': 'إغلاق', onclick: () => { selected = null; mv.setSelected([]); sheet(); } }, '×')),
     h('p', { class: 'msg' }, TEXT[k.status](k.code)),
     zoneLine(k),
-    k.capacity ? h('p', { class: 'hint', style: { margin: 0, fontSize: '15px' } }, `👥 تتسع لـ ${k.capacity} ${k.capacity > 10 || k.capacity < 3 ? 'شخص' : 'أشخاص'}`) : null,
+    k.capacity ? h('p', { class: 'hint', style: { margin: 0, fontSize: '15px' } }, edition.unit_kind === 'table' ? `🪑 ${k.capacity} كراسي` : `👥 تتسع لـ ${k.capacity} ${k.capacity > 10 || k.capacity < 3 ? 'شخص' : 'أشخاص'}`) : null,
+    chairsRow,
     open ? h('p', { class: 'hint', style: { fontSize: '14px' } }, `للاستفسار يرجى التواصل مع إدارة ${edition.name}.`) : null,
     open ? contactsBlock(msg) : null));
   mv.setSelected([k.code]);

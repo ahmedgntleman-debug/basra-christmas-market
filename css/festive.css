@@ -385,3 +385,12 @@ table.t tfoot td { background: #fdf7ee; }
 .proj-pick{display:flex;flex-direction:column;gap:4px;padding-inline-start:24px}
 .super-box{padding:8px 10px;border-radius:12px;background:color-mix(in srgb,var(--t-gold) 14%,transparent)}
 .cred-box{background:#f7f4ee;padding:12px;border-radius:12px;white-space:pre-wrap;font-family:inherit;font-size:14px;margin:0}
+/* chairs picker */
+.chairs-pick{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.chairs-pick .chair{min-width:34px;height:34px;border-radius:10px;border:1px solid var(--line,#ddd);background:#fff;font:inherit;font-weight:700;cursor:pointer;color:#333}
+.chairs-pick .chair.extra{border-style:dashed;color:#8a6d3b}
+.chairs-pick .chair.on{background:var(--t-primary);border-color:var(--t-primary);color:#fff}
+.chairs-row{display:flex;flex-direction:column;gap:2px;margin:4px 0}
+.chairs-row>span{font-weight:600}
+.tbl-kind{padding:8px 10px;border:1px solid var(--line,#e5e0d6);border-radius:12px;align-items:center;flex-wrap:wrap;gap:8px}
+.pdf-prev{max-width:100%;border:1px solid var(--line,#ddd);border-radius:12px;display:block;margin:auto}
